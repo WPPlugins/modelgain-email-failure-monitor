@@ -1,0 +1,189 @@
+<?php
+/**
+ * Stores observed wp_mail outcomes: hourly counters and recent sanitised failures.
+ *
+ * Never stores message subjects, bodies, headers, attachments or full addresses.
+ *
+ * @package ModelGainEmailFailureMonitor
+ */
+
+namespace ModelGain\WordPress\EmailFailureMonitor;
+
+if ( ! defined( 'ABSPATH' ) ) {
+	exit;
+}
+
+/**
+ * Option-backed outcome store.
+ */
+final class Log_Store {
+	/**
+	 * Option name (not autoloaded).
+	 */
+	public const OPTION = 'modelgain_efm_log';
+
+	/**
+	 * Number of failures kept.
+	 */
+	public const MAX_FAILURES = 50;
+
+	/**
+	 * Hours of counters kept (7 days).
+	 */
+	public const HOURS_KEPT = 168;
+
+	/**
+	 * Read the normalised store.
+	 *
+	 * @return array{failures: list<array<string,mixed>>, hours: array<string, array{s:int,f:int}>, last_success: int, last_failure: int}
+	 */
+	public function get(): array {
+		$raw = get_option( self::OPTION, array() );
+		return self::normalize( is_array( $raw ) ? $raw : array() );
+	}
+
+	/**
+	 * Record one observed successful send.
+	 *
+	 * @param int $now Unix time.
+	 * @return void
+	 */
+	public function record_success( int $now ): void {
+		$data = $this->get();
+		self::bump( $data, $now, 's' );
+		$data['last_success'] = $now;
+		$this->save( $data );
+	}
+
+	/**
+	 * Record one observed failed send.
+	 *
+	 * @param array<string,mixed> $entry Sanitised failure entry; must contain int `time`.
+	 * @return void
+	 */
+	public function record_failure( array $entry ): void {
+		$now  = isset( $entry['time'] ) ? (int) $entry['time'] : time();
+		$data = $this->get();
+		array_unshift( $data['failures'], $entry );
+		$data['failures'] = array_slice( $data['failures'], 0, self::MAX_FAILURES );
+		self::bump( $data, $now, 'f' );
+		$data['last_failure'] = $now;
+		$this->save( $data );
+	}
+
+	/**
+	 * Observed successes and failures in the trailing window.
+	 *
+	 * @param int $hours Window size in hours (1-168).
+	 * @param int $now   Unix time.
+	 * @return array{sent:int, failed:int}
+	 */
+	public function totals( int $hours, int $now ): array {
+		$hours = max( 1, min( self::HOURS_KEPT, $hours ) );
+		$from  = self::bucket( $now - ( $hours - 1 ) * HOUR_IN_SECONDS );
+		$out   = array(
+			'sent'   => 0,
+			'failed' => 0,
+		);
+		foreach ( $this->get()['hours'] as $key => $bucket ) {
+			if ( strcmp( (string) $key, $from ) >= 0 ) {
+				$out['sent']   += $bucket['s'];
+				$out['failed'] += $bucket['f'];
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Delete all stored outcomes.
+	 *
+	 * @return void
+	 */
+	public function clear(): void {
+		delete_option( self::OPTION );
+	}
+
+	/**
+	 * Hour bucket key for a timestamp (UTC).
+	 *
+	 * @param int $time Unix time.
+	 * @return string
+	 */
+	public static function bucket( int $time ): string {
+		return 'h' . gmdate( 'YmdH', $time );
+	}
+
+	/**
+	 * Normalise stored data, dropping anything malformed.
+	 *
+	 * @param array<mixed> $raw Raw option value.
+	 * @return array{failures: list<array<string,mixed>>, hours: array<string, array{s:int,f:int}>, last_success: int, last_failure: int}
+	 */
+	public static function normalize( array $raw ): array {
+		$failures = array();
+		if ( isset( $raw['failures'] ) && is_array( $raw['failures'] ) ) {
+			foreach ( $raw['failures'] as $item ) {
+				if ( is_array( $item ) && isset( $item['time'] ) ) {
+					$failures[] = $item;
+				}
+			}
+		}
+		$hours = array();
+		if ( isset( $raw['hours'] ) && is_array( $raw['hours'] ) ) {
+			foreach ( $raw['hours'] as $key => $bucket ) {
+				if ( is_string( $key ) && 1 === preg_match( '/^h\d{10}$/', $key ) && is_array( $bucket ) ) {
+					$hours[ $key ] = array(
+						's' => isset( $bucket['s'] ) ? max( 0, (int) $bucket['s'] ) : 0,
+						'f' => isset( $bucket['f'] ) ? max( 0, (int) $bucket['f'] ) : 0,
+					);
+				}
+			}
+		}
+		return array(
+			'failures'     => array_slice( $failures, 0, self::MAX_FAILURES ),
+			'hours'        => $hours,
+			'last_success' => isset( $raw['last_success'] ) ? (int) $raw['last_success'] : 0,
+			'last_failure' => isset( $raw['last_failure'] ) ? (int) $raw['last_failure'] : 0,
+		);
+	}
+
+	/**
+	 * Increment an hourly counter and prune old buckets.
+	 *
+	 * @param array{failures: list<array<string,mixed>>, hours: array<string, array{s:int,f:int}>, last_success: int, last_failure: int} $data Store, by reference.
+	 * @param int                                                                                                                        $now  Unix time.
+	 * @param string                                                                                                                     $kind `s` or `f`.
+	 * @return void
+	 */
+	private static function bump( array &$data, int $now, string $kind ): void {
+		$key = self::bucket( $now );
+		if ( ! isset( $data['hours'][ $key ] ) ) {
+			$data['hours'][ $key ] = array(
+				's' => 0,
+				'f' => 0,
+			);
+		}
+		if ( 's' === $kind ) {
+			++$data['hours'][ $key ]['s'];
+		} else {
+			++$data['hours'][ $key ]['f'];
+		}
+		$oldest = self::bucket( $now - ( self::HOURS_KEPT - 1 ) * HOUR_IN_SECONDS );
+		foreach ( array_keys( $data['hours'] ) as $bucket_key ) {
+			if ( strcmp( $bucket_key, $oldest ) < 0 ) {
+				unset( $data['hours'][ $bucket_key ] );
+			}
+		}
+		ksort( $data['hours'] );
+	}
+
+	/**
+	 * Persist without autoloading.
+	 *
+	 * @param array<string,mixed> $data Store.
+	 * @return void
+	 */
+	private function save( array $data ): void {
+		update_option( self::OPTION, $data, false );
+	}
+}
