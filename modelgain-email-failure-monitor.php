@@ -1,9 +1,9 @@
 <?php
 /**
- * Plugin Name:       ModelGain Email Failure Monitor
- * Plugin URI:        https://modelgain.com/wordpress/
+ * Plugin Name:       ModelGain Email Failure Monitor – Failed Email Log & Site Health Check
+ * Plugin URI:        https://modelgain.com/products/email-failure-monitor/
  * Description:       See when WordPress fails to send email: wp_mail error log, failure counts, test email and Site Health check. Works with SMTP plugins that use wp_mail().
- * Version:           1.0.0
+ * Version:           1.0.1
  * Requires at least: 6.9
  * Requires PHP:      7.4
  * Author:            ModelGain
@@ -19,7 +19,7 @@ if ( ! defined( 'ABSPATH' ) ) {
 	exit;
 }
 
-define( 'MODELGAIN_EFM_VERSION', '1.0.0' );
+define( 'MODELGAIN_EFM_VERSION', '1.0.1' );
 define( 'MODELGAIN_EFM_FILE', __FILE__ );
 
 require_once __DIR__ . '/src/class-log-store.php';

@@ -1,10 +1,10 @@
-=== ModelGain Email Failure Monitor ===
+=== ModelGain Email Failure Monitor – Failed Email Log & Site Health Check ===
 Contributors: upaccn
 Tags: email log, wp mail, smtp, email failure, site health
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.0
+Stable tag: 1.0.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -37,7 +37,7 @@ Success means your mail server or API accepted the message. Bounces and spam-fol
 
 = Optional Pro add-on =
 
-When email is broken, an email alert is useless. The separate Email Failure Monitor Pro (from [ModelGain](https://modelgain.com/wordpress/)) add-on sends an alert to Slack, Discord or any webhook as soon as `wp_mail()` fails, at most once per incident window, and a recovery notice when mail sends again. This free plugin keeps every feature listed above, with or without Pro.
+When email is broken, an email alert is useless. The separate Email Failure Monitor Pro ([product page](https://modelgain.com/products/email-failure-monitor/)) add-on sends an alert to Slack, Discord or any webhook as soon as `wp_mail()` fails, at most once per incident window, and a recovery notice when mail sends again. This free plugin keeps every feature listed above, with or without Pro.
 
 == Installation ==
 
@@ -70,6 +70,9 @@ Deleting the plugin removes its option and the per-user "hide Pro card" flag.
 3. Site Health shows "WordPress email is failing to send" when the most recent attempt failed.
 
 == Changelog ==
+
+= 1.0.1 =
+* Clearer plugin name in the directory and a link to the product page. No functional changes.
 
 = 1.0.0 =
 * First release: observed wp_mail() success and failure counts (24h / 7 days), last 50 sanitised failures, test email, coverage check and Site Health test.
