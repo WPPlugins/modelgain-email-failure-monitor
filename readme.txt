@@ -4,7 +4,7 @@ Tags: email log, wp mail, smtp, email failure, site health
 Requires at least: 6.9
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 1.0.1
+Stable tag: 1.0.2
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -70,6 +70,9 @@ Deleting the plugin removes its option and the per-user "hide Pro card" flag.
 3. Site Health shows "WordPress email is failing to send" when the most recent attempt failed.
 
 == Changelog ==
+
+= 1.0.2 =
+* Security/privacy hardening: `Log_Store::record_failure()` and `Log_Store::normalize()` now enforce the strict 5-key allowlist, semantic domain validation, error-code sanitization, email/token message redaction (300-character cap), and valid positive timestamps on direct and legacy records, with PHPUnit regression tests.
 
 = 1.0.1 =
 * Clearer plugin name in the directory and a link to the product page. No functional changes.

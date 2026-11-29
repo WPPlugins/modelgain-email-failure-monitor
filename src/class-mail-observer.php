@@ -134,13 +134,7 @@ final class Mail_Observer {
 	 * @return string
 	 */
 	public static function redact( string $message ): string {
-		$message = wp_strip_all_tags( $message );
-		$message = (string) preg_replace( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', '[email]', $message );
-		$message = (string) preg_replace( '/\b[A-Za-z0-9_\-]{32,}\b/', '[redacted]', $message );
-		$message = trim( (string) preg_replace( '/\s+/', ' ', $message ) );
-		if ( strlen( $message ) > 300 ) {
-			$message = substr( $message, 0, 297 ) . '...';
-		}
-		return '' === $message ? 'Unknown error' : $message;
+		$redacted = Log_Store::redact_message( $message );
+		return '' === $redacted ? 'Unknown error' : $redacted;
 	}
 }

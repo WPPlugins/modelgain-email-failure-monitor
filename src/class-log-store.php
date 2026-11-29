@@ -62,9 +62,10 @@ final class Log_Store {
 	 * @return void
 	 */
 	public function record_failure( array $entry ): void {
-		$now  = isset( $entry['time'] ) ? (int) $entry['time'] : time();
-		$data = $this->get();
-		array_unshift( $data['failures'], $entry );
+		$now   = ( isset( $entry['time'] ) && is_numeric( $entry['time'] ) && (int) $entry['time'] > 0 ) ? (int) $entry['time'] : time();
+		$clean = self::sanitize_entry( $entry, $now );
+		$data  = $this->get();
+		array_unshift( $data['failures'], $clean );
 		$data['failures'] = array_slice( $data['failures'], 0, self::MAX_FAILURES );
 		self::bump( $data, $now, 'f' );
 		$data['last_failure'] = $now;
@@ -123,8 +124,8 @@ final class Log_Store {
 		$failures = array();
 		if ( isset( $raw['failures'] ) && is_array( $raw['failures'] ) ) {
 			foreach ( $raw['failures'] as $item ) {
-				if ( is_array( $item ) && isset( $item['time'] ) ) {
-					$failures[] = $item;
+				if ( is_array( $item ) && isset( $item['time'] ) && is_numeric( $item['time'] ) && (int) $item['time'] > 0 ) {
+					$failures[] = self::sanitize_entry( $item, (int) $item['time'] );
 				}
 			}
 		}
@@ -145,6 +146,98 @@ final class Log_Store {
 			'last_success' => isset( $raw['last_success'] ) ? (int) $raw['last_success'] : 0,
 			'last_failure' => isset( $raw['last_failure'] ) ? (int) $raw['last_failure'] : 0,
 		);
+	}
+
+
+	/**
+	 * Enforce the strict privacy allowlist and semantic field validation on a failure entry.
+	 *
+	 * Drops any unexpected keys (such as subject, body, headers or full email addresses),
+	 * validates recipient domains, sanitises the error code, redacts emails/tokens in the
+	 * message, and ensures a positive timestamp is always populated.
+	 *
+	 * @param array<string,mixed> $entry Raw entry.
+	 * @param int                 $now   Fallback Unix time.
+	 * @return array{time:int, domains:list<string>, code:string, exception_code:int, message:string}
+	 */
+	public static function sanitize_entry( array $entry, int $now ): array {
+		$time = ( isset( $entry['time'] ) && is_numeric( $entry['time'] ) && (int) $entry['time'] > 0 )
+			? (int) $entry['time']
+			: ( $now > 0 ? $now : time() );
+
+		return array(
+			'time'           => $time,
+			'domains'        => self::sanitize_domains( $entry['domains'] ?? array() ),
+			'code'           => self::sanitize_code( $entry['code'] ?? '' ),
+			'exception_code' => ( isset( $entry['exception_code'] ) && is_numeric( $entry['exception_code'] ) ) ? (int) $entry['exception_code'] : 0,
+			'message'        => self::redact_message( isset( $entry['message'] ) && is_string( $entry['message'] ) ? $entry['message'] : '' ),
+		);
+	}
+
+	/**
+	 * Validate and deduplicate recipient domain names (never full email addresses or arbitrary strings).
+	 *
+	 * @param mixed $raw_domains Candidate domains list.
+	 * @return list<string>
+	 */
+	public static function sanitize_domains( $raw_domains ): array {
+		if ( ! is_array( $raw_domains ) ) {
+			return array();
+		}
+		$domains = array();
+		foreach ( $raw_domains as $domain ) {
+			if ( ! is_string( $domain ) ) {
+				continue;
+			}
+			$clean = strtolower( trim( $domain ) );
+			if ( '' === $clean || strlen( $clean ) > 253 || false !== strpos( $clean, '@' ) ) {
+				continue;
+			}
+			if ( 1 === preg_match( '/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/', $clean ) ) {
+				$domains[ $clean ] = true;
+			}
+		}
+		return array_slice( array_keys( $domains ), 0, 5 );
+	}
+
+	/**
+	 * Sanitise an error code key, stripping email addresses and secret-looking tokens.
+	 *
+	 * @param mixed $raw_code Candidate error code.
+	 * @return string
+	 */
+	public static function sanitize_code( $raw_code ): string {
+		if ( ! is_string( $raw_code ) ) {
+			return '';
+		}
+		$clean = (string) preg_replace( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', '', $raw_code );
+		$clean = (string) preg_replace( '/\b[A-Za-z0-9_\-]{32,}\b/', '', $clean );
+		$clean = (string) preg_replace( '/[^a-z0-9_\-]/', '', strtolower( $clean ) );
+		if ( strlen( $clean ) > 64 ) {
+			$clean = substr( $clean, 0, 64 );
+		}
+		return $clean;
+	}
+
+	/**
+	 * Strip tags, redact email addresses and secret-looking tokens, and bound message length.
+	 *
+	 * @param string $message Raw error message.
+	 * @return string
+	 */
+	public static function redact_message( string $message ): string {
+		if ( function_exists( 'wp_strip_all_tags' ) ) {
+			$message = wp_strip_all_tags( $message );
+		} else {
+			$message = strip_tags( $message ); // phpcs:ignore WordPress.WP.AlternativeFunctions.strip_tags_strip_tags -- Fallback only when running standalone PHPUnit without WordPress loaded.
+		}
+		$message = (string) preg_replace( '/[A-Z0-9._%+\-]+@[A-Z0-9.\-]+\.[A-Z]{2,}/i', '[email]', $message );
+		$message = (string) preg_replace( '/\b[A-Za-z0-9_\-]{32,}\b/', '[redacted]', $message );
+		$message = trim( (string) preg_replace( '/\s+/', ' ', $message ) );
+		if ( strlen( $message ) > 300 ) {
+			$message = substr( $message, 0, 297 ) . '...';
+		}
+		return $message;
 	}
 
 	/**
