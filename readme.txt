@@ -2,9 +2,9 @@
 Contributors: upaccn
 Tags: email log, wp mail, smtp, email failure, site health
 Requires at least: 6.9
-Tested up to: 7.1
+Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 1.0.2
+Stable tag: 2.0.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -16,10 +16,12 @@ When the SMTP password changes, an API key expires or the host blocks PHP mail, 
 
 **Email Failure Monitor** watches every `wp_mail()` attempt through the WordPress core `wp_mail_succeeded` and `wp_mail_failed` hooks and shows you, on one screen:
 
-* **Observed failures and successes** for the last 24 hours and the last 7 days.
-* **The last 50 failures** with time, recipient domain and the mailer's error message (for example "SMTP Error: Could not authenticate").
+* **The likely cause and what to fix**: each failure is sorted into a plain cause, such as "Mail login rejected" (an expired SMTP password or API key), "Mail server unreachable", "From address refused" or "Sending limit reached", with the first thing to check.
+* **Which plugin sent it**: every failure names the plugin, theme or WordPress core feature that called `wp_mail()`, so you know whether order emails, form notifications or password resets are affected.
+* **Observed failures and successes** for the last 24 hours and the last 7 days, with a day-by-day view.
+* **The last 50 failures** with time, recipient domain, the error type and any SMTP status codes (for example "smtp 535 5.7.8").
 * **Last successful send** and **last failure** times.
-* **Send a test email** to any address and see the exact error if it fails.
+* **Send a test email** to any address and, if it fails, see the error type, any SMTP status codes and what it usually means.
 * **Site Health check**: "WordPress email is failing to send" appears in Tools → Site Health when the most recent attempt failed.
 * **Coverage check**: tells you if another plugin replaces `wp_mail()` or short-circuits it, so you know what the monitor can and cannot see.
 
@@ -27,7 +29,7 @@ It is a monitor, not a mail logger. It does not replace your SMTP plugin and doe
 
 = Privacy first =
 
-* No subjects, message bodies, headers, attachments or full email addresses are stored. Only the recipient **domain** (for example `gmail.com`) and a redacted error message.
+* No subjects, message bodies, headers, attachments or full email addresses are stored. Only the recipient **domain** (for example `gmail.com`), the type of error with any SMTP status codes (for example `smtp 550 5.7.1`) and the folder name of the plugin or theme that sent the email. The mailer's own error text is never stored, because it can quote the subject or the address. The result of a test email, which holds only the error type and status codes, is shown to you once on the page and then discarded.
 * Data is kept in one non-autoloaded option, capped at 50 failures and 7 days of hourly counters.
 * No external requests, no tracking, no account.
 
@@ -37,7 +39,7 @@ Success means your mail server or API accepted the message. Bounces and spam-fol
 
 = Optional Pro add-on =
 
-When email is broken, an email alert is useless. The separate Email Failure Monitor Pro ([product page](https://modelgain.com/products/email-failure-monitor/)) add-on sends an alert to Slack, Discord or any webhook as soon as `wp_mail()` fails, at most once per incident window, and a recovery notice when mail sends again. This free plugin keeps every feature listed above, with or without Pro.
+When email is broken, an email alert is useless. The separate Email Failure Monitor Pro ([product page](https://modelgain.com/products/email-failure-monitor/)) add-on sends an alert to Slack, Discord or any webhook as soon as `wp_mail()` fails, with the likely cause and the plugin that sent the email, at most once per incident window, and a recovery notice when mail sends again. This free plugin keeps every feature listed above, with or without Pro.
 
 == Installation ==
 
@@ -53,7 +55,15 @@ Yes for any plugin that uses the core `wp_mail()` function, such as WP Mail SMTP
 
 = Does it store my emails? =
 
-No. It stores counts, time, recipient domain and a redacted error message. Use a mail logging plugin if you need full copies of sent emails.
+No. It stores counts, time, recipient domain, the error type and SMTP status codes. The mailer's error text is not stored. Use a mail logging plugin if you need full copies of sent emails.
+
+= How does it know the cause? =
+
+It reads the error message your mailer returned and matches known patterns, such as SMTP code 535 for a refused login. It is a best first guess, so the recognised error type and SMTP status codes are shown next to it; your SMTP plugin's own log usually has the full text. Errors it does not recognise are listed as "Other error".
+
+= How does it know which plugin sent the email? =
+
+When a send fails, it looks at which file called `wp_mail()` and keeps only the folder name of that plugin or theme. It does this only for failed sends.
 
 = Will it slow my site down? =
 
@@ -65,11 +75,25 @@ Deleting the plugin removes its option and the per-user "hide Pro card" flag.
 
 == Screenshots ==
 
-1. Failure counts, last successful send and the latest wp_mail() errors on one screen.
+1. The likely cause of failed emails, what to check first and which plugin sent them.
 2. Send a test email and see the exact mailer error.
 3. Site Health shows "WordPress email is failing to send" when the most recent attempt failed.
 
+== Upgrade Notice ==
+
+= 2.0.0 =
+Failed emails now show a likely cause, what to fix first and which plugin sent them. Existing counters and failures are kept; their stored error text is reduced to the error type and SMTP codes.
+
 == Changelog ==
+
+= 2.0.0 =
+* **Privacy**: failures and the test email result now keep only the error type and SMTP status codes, never the mailer's free text. Records saved by 1.x are rewritten once on update.
+* New: likely cause for every failure (mail login rejected, server unreachable, secure connection failed, server mail function unavailable, From address refused, sending limit reached, recipient refused, invalid address) with the first thing to check. Works on failures recorded by earlier versions.
+* New: "Sent by" names the plugin, theme or WordPress core feature that called wp_mail(), for new failures.
+* New: "Likely causes, last 7 days" groups failures by cause, with the plugins affected and the last time seen.
+* New: day-by-day sent and failed counts for the last 7 days.
+* Site Health and the test email result now include the likely cause and what to check.
+* Tested with WordPress 7.2.
 
 = 1.0.2 =
 * Security/privacy hardening: `Log_Store::record_failure()` and `Log_Store::normalize()` now enforce the strict 5-key allowlist, semantic domain validation, error-code sanitization, email/token message redaction (300-character cap), and valid positive timestamps on direct and legacy records, with PHPUnit regression tests.

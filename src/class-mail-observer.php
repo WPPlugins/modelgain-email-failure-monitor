@@ -60,13 +60,14 @@ final class Mail_Observer {
 		if ( ! is_wp_error( $error ) ) {
 			return;
 		}
-		$entry = self::entry( $error, time() );
+		$entry = self::entry( $error, time(), self::source( debug_backtrace( DEBUG_BACKTRACE_IGNORE_ARGS ) ) ); // phpcs:ignore WordPress.PHP.DevelopmentFunctions.error_log_debug_backtrace -- Only file paths are read, on failure only, to name the plugin that sent the mail.
 		$this->store->record_failure( $entry );
 
 		/**
 		 * Fires after a failed wp_mail() attempt has been recorded.
 		 *
-		 * The entry is already sanitised: time, recipient domains, error code and redacted message.
+		 * The entry is already sanitised: time, recipient domains, error code, redacted message
+		 * and the component that called wp_mail() (for example `plugin:woocommerce` or `core`).
 		 *
 		 * @param array<string,mixed> $entry Sanitised failure entry.
 		 */
@@ -76,11 +77,12 @@ final class Mail_Observer {
 	/**
 	 * Build a sanitised failure entry.
 	 *
-	 * @param \WP_Error $error Failure.
-	 * @param int       $now   Unix time.
-	 * @return array{time:int, domains:list<string>, code:string, exception_code:int, message:string}
+	 * @param \WP_Error $error  Failure.
+	 * @param int       $now    Unix time.
+	 * @param string    $source Component that called wp_mail(), or empty.
+	 * @return array{time:int, domains:list<string>, code:string, exception_code:int, message:string, source:string}
 	 */
-	public static function entry( \WP_Error $error, int $now ): array {
+	public static function entry( \WP_Error $error, int $now, string $source = '' ): array {
 		$data = $error->get_error_data();
 		$to   = is_array( $data ) && isset( $data['to'] ) ? $data['to'] : array();
 		$code = is_array( $data ) && isset( $data['phpmailer_exception_code'] ) ? (int) $data['phpmailer_exception_code'] : 0;
@@ -91,7 +93,61 @@ final class Mail_Observer {
 			'code'           => sanitize_key( (string) $error->get_error_code() ),
 			'exception_code' => $code,
 			'message'        => self::redact( (string) $error->get_error_message() ),
+			'source'         => Log_Store::sanitize_source( $source ),
 		);
+	}
+
+	/**
+	 * Name the component that called wp_mail(), from the call site's file path.
+	 *
+	 * Only the folder name of the plugin, theme or must-use plugin is kept. Nothing
+	 * about the message, its recipients or function arguments is read.
+	 *
+	 * @param array<int, array<string,mixed>> $trace Backtrace without arguments.
+	 * @return string `plugin:<folder>`, `theme:<folder>`, `mu-plugin:<file>`, `core` or empty.
+	 */
+	public static function source( array $trace ): string {
+		$file = '';
+		foreach ( $trace as $frame ) {
+			if ( isset( $frame['function'], $frame['file'] ) && 'wp_mail' === $frame['function'] && ! isset( $frame['class'] ) ) {
+				$file = (string) $frame['file'];
+			}
+		}
+		if ( '' === $file ) {
+			return '';
+		}
+		return self::component( $file );
+	}
+
+	/**
+	 * Map a file path to a component.
+	 *
+	 * @param string $file Absolute file path.
+	 * @return string
+	 */
+	public static function component( string $file ): string {
+		$file  = wp_normalize_path( $file );
+		$roots = array(
+			'plugin'    => defined( 'WP_PLUGIN_DIR' ) ? WP_PLUGIN_DIR : '',
+			'mu-plugin' => defined( 'WPMU_PLUGIN_DIR' ) ? WPMU_PLUGIN_DIR : '',
+			'theme'     => function_exists( 'get_theme_root' ) ? get_theme_root() : '',
+		);
+		foreach ( $roots as $type => $root ) {
+			$root = '' === $root ? '' : trailingslashit( wp_normalize_path( (string) $root ) );
+			if ( '' !== $root && 0 === strpos( $file, $root ) ) {
+				$rest  = substr( $file, strlen( $root ) );
+				$first = explode( '/', $rest )[0];
+				if ( 'mu-plugin' === $type || 'plugin' === $type ) {
+					$first = preg_replace( '/\.php$/', '', $first );
+				}
+				return Log_Store::sanitize_source( $type . ':' . strtolower( (string) $first ) );
+			}
+		}
+		$abspath = defined( 'ABSPATH' ) ? wp_normalize_path( ABSPATH ) : '';
+		if ( '' !== $abspath && ( 0 === strpos( $file, $abspath . 'wp-includes/' ) || 0 === strpos( $file, $abspath . 'wp-admin/' ) || 0 === strpos( $file, $abspath . 'wp-login.php' ) ) ) {
+			return 'core';
+		}
+		return '';
 	}
 
 	/**
@@ -128,13 +184,12 @@ final class Mail_Observer {
 	}
 
 	/**
-	 * Remove addresses and secret-looking tokens from an error message.
+	 * Controlled diagnostic for storage: the mailer's own text is never kept.
 	 *
 	 * @param string $message Raw error message.
 	 * @return string
 	 */
 	public static function redact( string $message ): string {
-		$redacted = Log_Store::redact_message( $message );
-		return '' === $redacted ? 'Unknown error' : $redacted;
+		return Diagnosis::controlled( $message );
 	}
 }

@@ -167,17 +167,33 @@ final class Admin_Page {
 					'message' => __( 'wp_mail() reported success. Check that inbox (and spam) to confirm the message arrived.', 'modelgain-email-failure-monitor' ),
 				);
 			} else {
-				$detail = is_wp_error( $error ) ? Mail_Observer::redact( $error->get_error_message() ) : __( 'No error message was provided by the mailer.', 'modelgain-email-failure-monitor' );
 				$result = array(
 					'ok'      => false,
-					/* translators: %s: redacted error message. */
-					'message' => sprintf( __( 'wp_mail() failed: %s', 'modelgain-email-failure-monitor' ), $detail ),
+					'message' => self::test_failure_message( $error ),
 				);
 			}
 		}
 		set_transient( self::RESULT_KEY . get_current_user_id(), $result, 5 * MINUTE_IN_SECONDS );
 		wp_safe_redirect( admin_url( 'tools.php?page=' . self::PAGE_SLUG ) );
 		exit;
+	}
+
+	/**
+	 * Text shown once after a failed test email. Holds only the controlled error
+	 * type and SMTP status codes: the result is kept in a short-lived transient,
+	 * which can be written to the database, and the mailer's own text can quote
+	 * the subject, body or address.
+	 *
+	 * @param mixed $error Error passed to wp_mail_failed, if any.
+	 * @return string
+	 */
+	public static function test_failure_message( $error ): string {
+		if ( ! is_wp_error( $error ) ) {
+			/* translators: %s: error type and SMTP status codes. */
+			return sprintf( __( 'wp_mail() failed: %s', 'modelgain-email-failure-monitor' ), __( 'No error message was provided by the mailer.', 'modelgain-email-failure-monitor' ) );
+		}
+		/* translators: %s: error type and SMTP status codes. */
+		return sprintf( __( 'wp_mail() failed: %s', 'modelgain-email-failure-monitor' ), Diagnosis::controlled( $error->get_error_message() ) ) . ' ' . Diagnosis::advice( Diagnosis::classify( Mail_Observer::entry( $error, time() ) ) );
 	}
 
 	/**
@@ -237,6 +253,13 @@ final class Admin_Page {
 			delete_transient( self::RESULT_KEY . get_current_user_id() );
 		}
 		$admin_email = (string) get_option( 'admin_email', '' );
+		$causes      = Diagnosis::summarize( $data['failures'], $now - Log_Store::HOURS_KEPT * HOUR_IN_SECONDS );
+		$daily       = $this->store->daily( 7, $now );
+		$peak        = 1;
+		foreach ( $daily as $row ) {
+			$peak = max( $peak, $row['sent'] + $row['failed'] );
+		}
+		$latest_cause = ( 'critical' === $health['status'] && array() !== $data['failures'] ) ? Diagnosis::classify( $data['failures'][0] ) : '';
 		?>
 		<div class="wrap mgefm">
 			<h1><?php echo esc_html__( 'Email Failure Monitor', 'modelgain-email-failure-monitor' ); ?></h1>
@@ -248,6 +271,17 @@ final class Admin_Page {
 
 			<div class="mgefm-status mgefm-status--<?php echo esc_attr( (string) $health['status'] ); ?>">
 				<strong><?php echo esc_html( (string) $health['label'] ); ?></strong>
+				<?php if ( '' !== $latest_cause ) : ?>
+					<p>
+						<?php
+						/* translators: %s: likely cause, for example "Mail login rejected". */
+						echo esc_html( sprintf( __( 'Most likely cause: %s.', 'modelgain-email-failure-monitor' ), Diagnosis::label( $latest_cause ) ) );
+						?>
+						<?php echo esc_html( Diagnosis::advice( $latest_cause ) ); ?>
+					</p>
+				<?php elseif ( 0 === $data['last_success'] && 0 === $data['last_failure'] ) : ?>
+					<p><?php echo esc_html__( 'No email has been sent since the monitor was activated. Send a test email below to check that this site can send.', 'modelgain-email-failure-monitor' ); ?></p>
+				<?php endif; ?>
 			</div>
 
 			<div class="mgefm-cards">
@@ -259,15 +293,73 @@ final class Admin_Page {
 				<div class="mgefm-card"><span><?php echo esc_html__( 'Last failure', 'modelgain-email-failure-monitor' ); ?></span><b class="mgefm-small"><?php echo esc_html( self::when( $data['last_failure'] ) ); ?></b></div>
 			</div>
 
-			<?php $this->pro_notice->render(); ?>
+			<?php if ( array() !== $causes ) : ?>
+				<h2><?php echo esc_html__( 'Likely causes, last 7 days', 'modelgain-email-failure-monitor' ); ?></h2>
+				<div class="mgefm-causes">
+					<?php foreach ( $causes as $group ) : ?>
+						<section class="mgefm-cause mgefm-cause--<?php echo esc_attr( $group['cause'] ); ?>">
+							<h3>
+								<?php echo esc_html( Diagnosis::label( $group['cause'] ) ); ?>
+								<span class="mgefm-count">
+									<?php
+									/* translators: %s: number of failures. */
+									echo esc_html( sprintf( _n( '%s failure', '%s failures', $group['count'], 'modelgain-email-failure-monitor' ), number_format_i18n( $group['count'] ) ) );
+									?>
+								</span>
+							</h3>
+							<p><?php echo esc_html( Diagnosis::advice( $group['cause'] ) ); ?></p>
+							<p class="mgefm-meta">
+								<?php
+								/* translators: %s: date and time. */
+								echo esc_html( sprintf( __( 'Last seen %s', 'modelgain-email-failure-monitor' ), self::when( $group['last'] ) ) );
+								if ( array() !== $group['sources'] ) {
+									echo ' · ';
+									/* translators: %s: comma-separated plugin, theme or core names. */
+									echo esc_html( sprintf( __( 'Sent by %s', 'modelgain-email-failure-monitor' ), implode( ', ', array_map( array( Diagnosis::class, 'source_label' ), $group['sources'] ) ) ) );
+								}
+								?>
+							</p>
+							<?php if ( '' !== $group['example'] ) : ?>
+								<p class="mgefm-example"><code><?php echo esc_html( $group['example'] ); ?></code></p>
+							<?php endif; ?>
+						</section>
+					<?php endforeach; ?>
+				</div>
+			<?php endif; ?>
+
+			<h2><?php echo esc_html__( 'Last 7 days', 'modelgain-email-failure-monitor' ); ?></h2>
+			<table class="widefat mgefm-days">
+				<caption class="screen-reader-text"><?php echo esc_html__( 'Emails sent and failed per day', 'modelgain-email-failure-monitor' ); ?></caption>
+				<thead><tr>
+					<th scope="col"><?php echo esc_html__( 'Day', 'modelgain-email-failure-monitor' ); ?></th>
+					<th scope="col"><?php echo esc_html__( 'Sent', 'modelgain-email-failure-monitor' ); ?></th>
+					<th scope="col"><?php echo esc_html__( 'Failed', 'modelgain-email-failure-monitor' ); ?></th>
+					<th scope="col" aria-hidden="true"></th>
+				</tr></thead>
+				<tbody>
+				<?php foreach ( $daily as $row ) : ?>
+					<tr>
+						<th scope="row"><?php echo esc_html( (string) wp_date( 'D j M', (int) strtotime( $row['date'] . ' 12:00:00 UTC' ), new \DateTimeZone( 'UTC' ) ) ); ?></th>
+						<td><?php echo esc_html( number_format_i18n( $row['sent'] ) ); ?></td>
+						<td class="<?php echo $row['failed'] > 0 ? 'mgefm-bad' : ''; ?>"><?php echo esc_html( number_format_i18n( $row['failed'] ) ); ?></td>
+						<td aria-hidden="true" class="mgefm-bar-cell">
+							<span class="mgefm-bar mgefm-bar--sent" style="width:<?php echo esc_attr( (string) round( 100 * $row['sent'] / $peak, 1 ) ); ?>%"></span><span class="mgefm-bar mgefm-bar--failed" style="width:<?php echo esc_attr( (string) round( 100 * $row['failed'] / $peak, 1 ) ); ?>%"></span>
+						</td>
+					</tr>
+				<?php endforeach; ?>
+				</tbody>
+			</table>
 
 			<h2><?php echo esc_html__( 'Recent failures', 'modelgain-email-failure-monitor' ); ?></h2>
 			<?php if ( array() === $data['failures'] ) : ?>
 				<p><?php echo esc_html__( 'No failed wp_mail() attempts recorded.', 'modelgain-email-failure-monitor' ); ?></p>
 			<?php else : ?>
+				<div class="mgefm-scroll">
 				<table class="widefat striped mgefm-table">
 					<thead><tr>
 						<th scope="col"><?php echo esc_html__( 'Time', 'modelgain-email-failure-monitor' ); ?></th>
+						<th scope="col"><?php echo esc_html__( 'Likely cause', 'modelgain-email-failure-monitor' ); ?></th>
+						<th scope="col"><?php echo esc_html__( 'Sent by', 'modelgain-email-failure-monitor' ); ?></th>
 						<th scope="col"><?php echo esc_html__( 'Recipient domain', 'modelgain-email-failure-monitor' ); ?></th>
 						<th scope="col"><?php echo esc_html__( 'Error', 'modelgain-email-failure-monitor' ); ?></th>
 					</tr></thead>
@@ -275,13 +367,18 @@ final class Admin_Page {
 					<?php foreach ( $data['failures'] as $failure ) : ?>
 						<tr>
 							<td><?php echo esc_html( self::when( (int) $failure['time'] ) ); ?></td>
+							<td><?php echo esc_html( Diagnosis::label( Diagnosis::classify( $failure ) ) ); ?></td>
+							<td><?php echo esc_html( Diagnosis::source_label( isset( $failure['source'] ) ? (string) $failure['source'] : '' ) ); ?></td>
 							<td><?php echo esc_html( isset( $failure['domains'] ) && is_array( $failure['domains'] ) && array() !== $failure['domains'] ? implode( ', ', array_map( 'strval', $failure['domains'] ) ) : '—' ); ?></td>
 							<td><?php echo esc_html( isset( $failure['message'] ) ? (string) $failure['message'] : '' ); ?></td>
 						</tr>
 					<?php endforeach; ?>
 					</tbody>
 				</table>
+				</div>
 			<?php endif; ?>
+
+			<?php $this->pro_notice->render(); ?>
 
 			<h2><?php echo esc_html__( 'Send a test email', 'modelgain-email-failure-monitor' ); ?></h2>
 			<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="mgefm-form">

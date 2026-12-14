@@ -23,6 +23,12 @@ final class Log_Store {
 	public const OPTION = 'modelgain_efm_log';
 
 	/**
+	 * Stored-record format marker; 2 keeps controlled diagnostics only.
+	 */
+	public const FORMAT_OPTION = 'modelgain_efm_format';
+	public const FORMAT        = '2';
+
+	/**
 	 * Number of failures kept.
 	 */
 	public const MAX_FAILURES = 50;
@@ -105,6 +111,41 @@ final class Log_Store {
 	}
 
 	/**
+	 * Observed sends and failures per day for the last days, oldest first, in the site time zone.
+	 *
+	 * @param int $days Number of days (1-7).
+	 * @param int $now  Unix time.
+	 * @return list<array{date:string, sent:int, failed:int}>
+	 */
+	public function daily( int $days, int $now ): array {
+		$days  = max( 1, min( 7, $days ) );
+		$out   = array();
+		$order = array();
+		for ( $i = $days - 1; $i >= 0; $i-- ) {
+			$date         = (string) wp_date( 'Y-m-d', $now - $i * DAY_IN_SECONDS );
+			$out[ $date ] = array(
+				'date'   => $date,
+				'sent'   => 0,
+				'failed' => 0,
+			);
+			$order[]      = $date;
+		}
+		foreach ( $this->get()['hours'] as $key => $bucket ) {
+			$time = gmmktime( (int) substr( $key, 9, 2 ), 0, 0, (int) substr( $key, 5, 2 ), (int) substr( $key, 7, 2 ), (int) substr( $key, 1, 4 ) );
+			$date = (string) wp_date( 'Y-m-d', $time );
+			if ( isset( $out[ $date ] ) ) {
+				$out[ $date ]['sent']   += $bucket['s'];
+				$out[ $date ]['failed'] += $bucket['f'];
+			}
+		}
+		$list = array();
+		foreach ( $order as $date ) {
+			$list[] = $out[ $date ];
+		}
+		return $list;
+	}
+
+	/**
 	 * Hour bucket key for a timestamp (UTC).
 	 *
 	 * @param int $time Unix time.
@@ -158,7 +199,7 @@ final class Log_Store {
 	 *
 	 * @param array<string,mixed> $entry Raw entry.
 	 * @param int                 $now   Fallback Unix time.
-	 * @return array{time:int, domains:list<string>, code:string, exception_code:int, message:string}
+	 * @return array{time:int, domains:list<string>, code:string, exception_code:int, message:string, source:string}
 	 */
 	public static function sanitize_entry( array $entry, int $now ): array {
 		$time = ( isset( $entry['time'] ) && is_numeric( $entry['time'] ) && (int) $entry['time'] > 0 )
@@ -170,8 +211,26 @@ final class Log_Store {
 			'domains'        => self::sanitize_domains( $entry['domains'] ?? array() ),
 			'code'           => self::sanitize_code( $entry['code'] ?? '' ),
 			'exception_code' => ( isset( $entry['exception_code'] ) && is_numeric( $entry['exception_code'] ) ) ? (int) $entry['exception_code'] : 0,
-			'message'        => self::redact_message( isset( $entry['message'] ) && is_string( $entry['message'] ) ? $entry['message'] : '' ),
+			'message'        => Diagnosis::controlled( isset( $entry['message'] ) && is_string( $entry['message'] ) ? $entry['message'] : '' ),
+			'source'         => self::sanitize_source( $entry['source'] ?? '' ),
 		);
+	}
+
+	/**
+	 * Validate the component that sent a failed message: `core`, or a type and a folder name.
+	 *
+	 * @param mixed $raw_source Candidate source.
+	 * @return string Valid source or empty string.
+	 */
+	public static function sanitize_source( $raw_source ): string {
+		if ( ! is_string( $raw_source ) ) {
+			return '';
+		}
+		$clean = strtolower( trim( $raw_source ) );
+		if ( 'core' === $clean || 1 === preg_match( '/^(?:plugin|theme|mu-plugin):[a-z0-9][a-z0-9._-]{0,63}$/', $clean ) ) {
+			return $clean;
+		}
+		return '';
 	}
 
 	/**
@@ -278,5 +337,22 @@ final class Log_Store {
 	 */
 	private function save( array $data ): void {
 		update_option( self::OPTION, $data, false );
+	}
+
+	/**
+	 * Rewrite records stored by earlier versions once, so no mailer error text stays stored.
+	 *
+	 * @since 2.0.0
+	 * @return void
+	 */
+	public function upgrade(): void {
+		if ( self::FORMAT === get_option( self::FORMAT_OPTION ) ) {
+			return;
+		}
+		$raw = get_option( self::OPTION, null );
+		if ( is_array( $raw ) ) {
+			$this->save( self::normalize( $raw ) );
+		}
+		update_option( self::FORMAT_OPTION, self::FORMAT, true );
 	}
 }

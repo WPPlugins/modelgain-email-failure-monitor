@@ -68,6 +68,7 @@ final class Plugin {
 	 * @return void
 	 */
 	public function register(): void {
+		$this->store->upgrade();
 		$this->observe();
 		$coverage   = new Coverage();
 		$pro_notice = new Pro_Notice();

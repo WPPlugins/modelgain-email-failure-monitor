@@ -12,4 +12,5 @@ if ( ! defined( 'WP_UNINSTALL_PLUGIN' ) ) {
 }
 
 delete_option( 'modelgain_efm_log' );
+delete_option( 'modelgain_efm_format' );
 delete_metadata( 'user', 0, 'modelgain_efm_pro_card_dismissed', '', true );
