@@ -4,7 +4,7 @@ Tags: email log, wp mail, smtp, email failure, site health
 Requires at least: 6.9
 Tested up to: 7.2
 Requires PHP: 7.4
-Stable tag: 2.0.0
+Stable tag: 2.1.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,7 @@ When the SMTP password changes, an API key expires or the host blocks PHP mail, 
 * **Send a test email** to any address and, if it fails, see the error type, any SMTP status codes and what it usually means.
 * **Site Health check**: "WordPress email is failing to send" appears in Tools → Site Health when the most recent attempt failed.
 * **Coverage check**: tells you if another plugin replaces `wp_mail()` or short-circuits it, so you know what the monitor can and cannot see.
+* **Safe incident handoff**: preview, copy or download a closed-schema plain-text diagnostic summary for your web host, email provider or developer—containing only aggregate observed status, counts, grouped causes with controlled SMTP codes, generic source categories (WordPress core, Plugin, Theme, Must-use plugin, Unknown), generic coverage status and next step. No site URL, version or host metadata, email addresses, recipient domains, plugin names, component slugs, subjects, bodies or raw mailer text are included by default. Optional technical details (WordPress/PHP major.minor versions and sanitized component/coverage slugs) and an optional plugin directory link are both strictly opt-in and off by default.
 
 It is a monitor, not a mail logger. It does not replace your SMTP plugin and does not send mail itself. Keep using WP Mail SMTP, Easy WP SMTP, Post SMTP, FluentSMTP or plain PHP mail.
 
@@ -69,6 +70,10 @@ When a send fails, it looks at which file called `wp_mail()` and keeps only the 
 
 No. It does nothing on normal page views. It writes one small option only when an email is sent.
 
+= What is included in the incident handoff summary? =
+
+The handoff summary is built locally on the Tools screen so you can review the exact text before copying or downloading a `.txt` file for your host, mail provider or developer. By default it uses a closed schema containing only aggregate observed status, 24h/7d counts, grouped likely causes with controlled SMTP status codes, generic source categories (`WordPress core`, `Plugin`, `Theme`, `Must-use plugin`, `Unknown`), generic `wp_mail()` coverage status and the suggested next step. It never includes your site URL, version or host metadata, email addresses, recipient domains, installed plugin Name headers, component or replacement slugs, subjects, message bodies, credentials or raw mailer text by default. Two opt-in checkboxes (both unchecked by default) let you explicitly add major.minor WordPress/PHP versions and sanitized component/coverage slugs (never plugin Name headers) or a link back to the WordPress.org plugin page.
+
 = What happens on uninstall? =
 
 Deleting the plugin removes its option and the per-user "hide Pro card" flag.
@@ -76,15 +81,24 @@ Deleting the plugin removes its option and the per-user "hide Pro card" flag.
 == Screenshots ==
 
 1. The likely cause of failed emails, what to check first and which plugin sent them.
-2. Send a test email and see the exact mailer error.
+2. Send a test email and see the error type, SMTP status codes and likely cause.
 3. Site Health shows "WordPress email is failing to send" when the most recent attempt failed.
 
 == Upgrade Notice ==
+
+= 2.1.0 =
+Adds a local, previewable Safe Incident Handoff (copy or download .txt) for sharing sanitized SMTP diagnostics with your web host, email service or developer. Existing counters, failure logs and settings are preserved.
 
 = 2.0.0 =
 Failed emails now show a likely cause, what to fix first and which plugin sent them. Existing counters and failures are kept; their stored error text is reduced to the error type and SMTP codes.
 
 == Changelog ==
+
+= 2.1.0 =
+* New: Safe incident handoff on Tools → Email Failure Monitor — preview, copy to clipboard or download a closed-schema plain-text `.txt` summary for your host, mail service or developer.
+* Privacy by default: default handoff includes only aggregate counts, closed-schema source categories (WordPress core, Plugin, Theme, Must-use plugin, Unknown), controlled SMTP codes and generic coverage status—omitting site URL, version/host metadata, email addresses, recipient domains, plugin Name headers, component/coverage slugs, subjects, bodies, credentials and raw mailer text.
+* Explicit opt-in controls (both unchecked by default): optionally include WordPress/PHP major.minor versions and sanitized component/coverage slugs (never plugin Name headers), or append the canonical WordPress.org plugin link.
+* Added a quick jump link from failing/warning status banners to the incident handoff section.
 
 = 2.0.0 =
 * **Privacy**: failures and the test email result now keep only the error type and SMTP status codes, never the mailer's free text. Records saved by 1.x are rewritten once on update.

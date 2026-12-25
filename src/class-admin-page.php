@@ -15,10 +15,12 @@ if ( ! defined( 'ABSPATH' ) ) {
  * Renders the dashboard and handles the test email and clear actions.
  */
 final class Admin_Page {
-	public const PAGE_SLUG     = 'modelgain-email-failure-monitor';
-	private const TEST_ACTION  = 'modelgain_efm_send_test';
-	private const CLEAR_ACTION = 'modelgain_efm_clear';
-	private const RESULT_KEY   = 'modelgain_efm_test_result_';
+	public const PAGE_SLUG               = 'modelgain-email-failure-monitor';
+	private const TEST_ACTION            = 'modelgain_efm_send_test';
+	private const CLEAR_ACTION           = 'modelgain_efm_clear';
+	private const HANDOFF_ACTION         = 'modelgain_efm_download_handoff';
+	private const HANDOFF_PREVIEW_ACTION = 'modelgain_efm_handoff_preview';
+	private const RESULT_KEY             = 'modelgain_efm_test_result_';
 
 	/**
 	 * Outcome store.
@@ -71,6 +73,8 @@ final class Admin_Page {
 		add_action( 'admin_enqueue_scripts', array( $this, 'enqueue_assets' ) );
 		add_action( 'admin_post_' . self::TEST_ACTION, array( $this, 'handle_test' ) );
 		add_action( 'admin_post_' . self::CLEAR_ACTION, array( $this, 'handle_clear' ) );
+		add_action( 'admin_post_' . self::HANDOFF_ACTION, array( $this, 'handle_download_handoff' ) );
+		add_action( 'wp_ajax_' . self::HANDOFF_PREVIEW_ACTION, array( $this, 'handle_handoff_preview' ) );
 		add_filter( 'plugin_action_links_' . plugin_basename( MODELGAIN_EFM_FILE ), array( $this, 'action_links' ) );
 	}
 
@@ -125,6 +129,13 @@ final class Admin_Page {
 			plugins_url( 'assets/admin.css', MODELGAIN_EFM_FILE ),
 			array(),
 			MODELGAIN_EFM_VERSION
+		);
+		wp_enqueue_script(
+			'modelgain-efm-admin',
+			plugins_url( 'assets/admin.js', MODELGAIN_EFM_FILE ),
+			array(),
+			MODELGAIN_EFM_VERSION,
+			true
 		);
 	}
 
@@ -220,6 +231,87 @@ final class Admin_Page {
 	}
 
 	/**
+	 * Download the sanitized incident handoff as a plain-text file.
+	 *
+	 * @return void
+	 */
+	public function handle_download_handoff(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_die( esc_html__( 'You are not allowed to do this.', 'modelgain-email-failure-monitor' ), '', array( 'response' => 403 ) );
+		}
+		check_admin_referer( self::HANDOFF_ACTION );
+
+		$include_attribution = isset( $_POST['modelgain_efm_include_attribution'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['modelgain_efm_include_attribution'] ) );
+		$include_details     = isset( $_POST['modelgain_efm_include_details'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['modelgain_efm_include_details'] ) );
+		$now                 = time();
+		$report              = $this->build_handoff( $now, $include_attribution, $include_details );
+
+		nocache_headers();
+		header( 'Content-Type: text/plain; charset=utf-8' );
+		header( 'Content-Disposition: attachment; filename="' . Incident_Handoff::filename( $now ) . '"' );
+		header( 'X-Content-Type-Options: nosniff' );
+		echo $report; // phpcs:ignore WordPress.Security.EscapeOutput.OutputNotEscaped -- Plain-text file attachment (Content-Type: text/plain; nosniff) built from controlled diagnostics, counts and translated labels.
+		exit;
+	}
+
+	/**
+	 * Return the exact incident handoff preview over authenticated same-origin admin-ajax
+	 * when the user explicitly toggles optional technical details.
+	 *
+	 * Keeping opt-in technical slugs out of the initial page HTML ensures the default
+	 * handoff markup contains only closed-schema categories and counts.
+	 *
+	 * @return void
+	 */
+	public function handle_handoff_preview(): void {
+		if ( ! current_user_can( 'manage_options' ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'You are not allowed to do this.', 'modelgain-email-failure-monitor' ) ),
+				403
+			);
+		}
+		if ( ! check_ajax_referer( self::HANDOFF_ACTION, '_wpnonce', false ) ) {
+			wp_send_json_error(
+				array( 'message' => __( 'Invalid security token.', 'modelgain-email-failure-monitor' ) ),
+				403
+			);
+		}
+
+		$include_attribution = isset( $_POST['modelgain_efm_include_attribution'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['modelgain_efm_include_attribution'] ) );
+		$include_details     = isset( $_POST['modelgain_efm_include_details'] ) && '1' === sanitize_text_field( wp_unslash( $_POST['modelgain_efm_include_details'] ) );
+		$report              = $this->build_handoff( time(), $include_attribution, $include_details );
+
+		wp_send_json_success( array( 'text' => $report ) );
+	}
+
+	/**
+	 * Build the sanitized incident handoff summary for the current site state.
+	 *
+	 * @param int  $now                 Current Unix time.
+	 * @param bool $include_attribution Whether to include the opt-in plugin link.
+	 * @param bool $include_details     Whether to include opt-in major.minor versions and sanitized slugs.
+	 * @return string
+	 */
+	private function build_handoff( int $now, bool $include_attribution = false, bool $include_details = false ): string {
+		$data     = $this->store->get();
+		$day      = $this->store->totals( 24, $now );
+		$week     = $this->store->totals( Log_Store::HOURS_KEPT, $now );
+		$coverage = $this->coverage->report();
+
+		return Incident_Handoff::build(
+			$data,
+			$day,
+			$week,
+			$coverage,
+			$now,
+			(string) get_bloginfo( 'version' ),
+			PHP_VERSION,
+			$include_attribution,
+			$include_details
+		);
+	}
+
+	/**
 	 * Format a timestamp in the site timezone, or a dash.
 	 *
 	 * @param int $time Unix time.
@@ -260,6 +352,17 @@ final class Admin_Page {
 			$peak = max( $peak, $row['sent'] + $row['failed'] );
 		}
 		$latest_cause = ( 'critical' === $health['status'] && array() !== $data['failures'] ) ? Diagnosis::classify( $data['failures'][0] ) : '';
+		$handoff_text = Incident_Handoff::build(
+			$data,
+			$day,
+			$week,
+			$coverage,
+			$now,
+			'',
+			'',
+			false,
+			false
+		);
 		?>
 		<div class="wrap mgefm">
 			<h1><?php echo esc_html__( 'Email Failure Monitor', 'modelgain-email-failure-monitor' ); ?></h1>
@@ -281,6 +384,9 @@ final class Admin_Page {
 					</p>
 				<?php elseif ( 0 === $data['last_success'] && 0 === $data['last_failure'] ) : ?>
 					<p><?php echo esc_html__( 'No email has been sent since the monitor was activated. Send a test email below to check that this site can send.', 'modelgain-email-failure-monitor' ); ?></p>
+				<?php endif; ?>
+				<?php if ( 'good' !== $health['status'] ) : ?>
+					<p class="mgefm-status-action"><a href="#mgefm-handoff"><?php echo esc_html__( 'Prepare safe incident handoff for host or developer', 'modelgain-email-failure-monitor' ); ?></a></p>
 				<?php endif; ?>
 			</div>
 
@@ -388,6 +494,36 @@ final class Admin_Page {
 				<input type="email" id="modelgain-efm-to" name="modelgain_efm_to" class="regular-text" value="<?php echo esc_attr( $admin_email ); ?>" required>
 				<?php submit_button( __( 'Send test email', 'modelgain-email-failure-monitor' ), 'primary', 'submit', false ); ?>
 			</form>
+
+			<section id="mgefm-handoff" class="mgefm-handoff" aria-labelledby="mgefm-handoff-title">
+				<h2 id="mgefm-handoff-title"><?php echo esc_html__( 'Incident handoff for host or developer', 'modelgain-email-failure-monitor' ); ?></h2>
+				<p class="mgefm-handoff-lead"><?php echo esc_html__( 'Copy or download a closed-schema plain-text summary for your hosting provider, email service or developer. By default it contains only aggregate counts, generic source categories, controlled SMTP status codes and coverage status — no site URL, version or host metadata, email addresses, recipient domains, plugin names, component slugs or raw mailer text.', 'modelgain-email-failure-monitor' ); ?></p>
+				<label for="mgefm-handoff-preview" class="screen-reader-text"><?php echo esc_html__( 'Sanitized incident handoff preview', 'modelgain-email-failure-monitor' ); ?></label>
+				<textarea id="mgefm-handoff-preview" class="mgefm-handoff-preview code" readonly rows="14" data-attribution="<?php echo esc_attr( Incident_Handoff::attribution_line() ); ?>" data-preview-action="<?php echo esc_attr( self::HANDOFF_PREVIEW_ACTION ); ?>" data-loading-label="<?php echo esc_attr__( 'Updating preview…', 'modelgain-email-failure-monitor' ); ?>" data-error-label="<?php echo esc_attr__( 'Could not update preview. Use Download .txt to export with your selected options.', 'modelgain-email-failure-monitor' ); ?>"><?php echo esc_textarea( $handoff_text ); ?></textarea>
+				<form method="post" action="<?php echo esc_url( admin_url( 'admin-post.php' ) ); ?>" class="mgefm-handoff-form">
+					<input type="hidden" name="action" value="<?php echo esc_attr( self::HANDOFF_ACTION ); ?>">
+					<?php wp_nonce_field( self::HANDOFF_ACTION ); ?>
+					<div class="mgefm-handoff-optins">
+						<p class="mgefm-handoff-optin">
+							<label for="mgefm-handoff-details">
+								<input type="checkbox" id="mgefm-handoff-details" name="modelgain_efm_include_details" value="1">
+								<?php echo esc_html__( 'Include optional technical details (WordPress/PHP major.minor versions and sanitized component/coverage slugs; never plugin Name headers)', 'modelgain-email-failure-monitor' ); ?>
+							</label>
+						</p>
+						<p class="mgefm-handoff-optin">
+							<label for="mgefm-handoff-attribution">
+								<input type="checkbox" id="mgefm-handoff-attribution" name="modelgain_efm_include_attribution" value="1">
+								<?php echo esc_html__( 'Include plugin link (wordpress.org/plugins/modelgain-email-failure-monitor/)', 'modelgain-email-failure-monitor' ); ?>
+							</label>
+						</p>
+					</div>
+					<div class="mgefm-handoff-actions">
+						<button type="button" class="button button-primary" id="mgefm-copy-handoff" data-copied-label="<?php echo esc_attr__( 'Copied to clipboard.', 'modelgain-email-failure-monitor' ); ?>" data-fallback-label="<?php echo esc_attr__( 'Summary selected. Press Ctrl+C (or Cmd+C) to copy.', 'modelgain-email-failure-monitor' ); ?>"><?php echo esc_html__( 'Copy handoff summary', 'modelgain-email-failure-monitor' ); ?></button>
+						<button type="submit" class="button button-secondary"><?php echo esc_html__( 'Download .txt', 'modelgain-email-failure-monitor' ); ?></button>
+						<span id="mgefm-copy-status" class="mgefm-copy-status" role="status" aria-live="polite"></span>
+					</div>
+				</form>
+			</section>
 
 			<h2><?php echo esc_html__( 'What this monitor can see', 'modelgain-email-failure-monitor' ); ?></h2>
 			<ul class="mgefm-coverage">

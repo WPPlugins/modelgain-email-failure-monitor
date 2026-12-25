@@ -34,4 +34,17 @@
 .mgefm-bar{display:inline-block;height:10px;vertical-align:middle}
 .mgefm-bar--sent{background:#2271b1}
 .mgefm-bar--failed{background:#d63638}
+.mgefm-status-action{margin-top:8px}
+.mgefm-handoff{background:#fff;border:1px solid #dcdcde;border-radius:4px;padding:16px 18px;max-width:960px;margin:20px 0 24px;box-sizing:border-box}
+.mgefm-handoff h2{margin-top:0}
+.mgefm-handoff-lead{max-width:760px;color:#50575e;margin:0 0 12px}
+.mgefm-handoff-preview{display:block;width:100%;max-width:100%;box-sizing:border-box;background:#f6f7f7;color:#1d2327;border:1px solid #c3c4c7;border-radius:3px;padding:10px 12px;font-size:12px;line-height:1.5;resize:vertical}
+.mgefm-handoff-preview:focus{border-color:#2271b1;box-shadow:0 0 0 1px #2271b1;outline:2px solid transparent}
+.mgefm-handoff-optins{margin:12px 0 10px}
+.mgefm-handoff-optin{margin:0 0 8px}
+.mgefm-handoff-optin:last-child{margin-bottom:0}
+.mgefm-handoff-optin label{display:inline-flex;align-items:flex-start;gap:6px;color:#2c3338;line-height:1.45}
+.mgefm-handoff-optin input[type="checkbox"]{margin-top:2px;flex-shrink:0}
+.mgefm-handoff-actions{display:flex;flex-wrap:wrap;align-items:center;gap:10px}
+.mgefm-copy-status{color:#007017;font-weight:500}
 @media (max-width:782px){.mgefm-bar-cell{display:none}}
